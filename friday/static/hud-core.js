@@ -635,38 +635,108 @@
     });
   }
 
+  let bootInterval = null;
+  let bootLocked = false;
+  let onBootReady = null;
+
   function showBoot(force = false) {
     const overlay = document.getElementById('bootOverlay');
     if (!overlay) return;
-    if (!force && sessionStorage.getItem('friday_boot_seen') === '1') {
-      overlay.classList.add('done');
-      return;
-    }
+    if (bootInterval) { clearInterval(bootInterval); bootInterval = null; }
     state.bootActive = true;
     overlay.classList.remove('done');
     const bar = document.getElementById('bootBarFill');
     const txt = document.getElementById('bootStatusText');
-    const msgs = ['INITIALIZING...', 'SYNCING NEURAL CORE...', 'MOUNTING WORKSPACE...', 'SYSTEMS ONLINE'];
+    const hint = document.getElementById('bootHint');
+    const gate = document.getElementById('unlockGate');
+    if (bar) bar.style.width = '8%';
+    if (txt) txt.textContent = 'INITIALIZING...';
+    if (hint) hint.hidden = false;
+    if (hint) hint.textContent = 'INITIALIZING CORE...';
+    if (gate) gate.hidden = true;
+
+    const msgs = ['INITIALIZING...', 'SYNCING NEURAL CORE...', 'VERIFYING UPLINK...', 'SYSTEMS ONLINE'];
     let step = 0;
-    const iv = setInterval(() => {
+    const finishAnim = () => {
+      if (bootInterval) { clearInterval(bootInterval); bootInterval = null; }
+      if (bar) bar.style.width = '100%';
+      if (txt) txt.textContent = bootLocked ? 'AWAITING PASSCODE' : 'SYSTEMS ONLINE';
+      if (typeof onBootReady === 'function') {
+        onBootReady();
+      } else if (!bootLocked) {
+        dismissBoot();
+      }
+    };
+    bootInterval = setInterval(() => {
       step++;
-      if (bar) bar.style.width = `${Math.min(100, step * 28)}%`;
+      if (bar) bar.style.width = `${Math.min(100, step * 25)}%`;
       if (txt) txt.textContent = msgs[Math.min(msgs.length - 1, step)];
       if (step >= 4) {
-        clearInterval(iv);
-        setTimeout(() => {
-          overlay.classList.add('done');
-          state.bootActive = false;
-          sessionStorage.setItem('friday_boot_seen', '1');
-        }, 280);
+        clearInterval(bootInterval);
+        bootInterval = null;
+        setTimeout(finishAnim, 240);
       }
-    }, 340);
-    overlay.onclick = () => {
-      clearInterval(iv);
-      overlay.classList.add('done');
-      state.bootActive = false;
-      sessionStorage.setItem('friday_boot_seen', '1');
+    }, 320);
+
+    overlay.onclick = (e) => {
+      if (e.target && e.target.closest && e.target.closest('#unlockGate')) return;
+      if (bootLocked) {
+        finishAnim();
+        return;
+      }
+      finishAnim();
     };
+  }
+
+  function dismissBoot() {
+    const overlay = document.getElementById('bootOverlay');
+    if (bootInterval) { clearInterval(bootInterval); bootInterval = null; }
+    if (overlay) overlay.classList.add('done');
+    state.bootActive = false;
+  }
+
+  function setBootLocked(locked, cb) {
+    bootLocked = !!locked;
+    if (cb) onBootReady = cb;
+  }
+
+  // Synthesized sci-fi HUD chimes via Web Audio API (zero external audio files).
+  let audioCtx = null;
+  function playChime(kind = 'boot') {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      const now = audioCtx.currentTime;
+      const playTone = (freq, start, dur, vol = 0.05, type = 'sine') => {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now + start);
+        gain.gain.setValueAtTime(0.0001, now + start);
+        gain.gain.exponentialRampToValueAtTime(vol, now + start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + start + dur);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now + start);
+        osc.stop(now + start + dur + 0.02);
+      };
+      if (kind === 'unlock') {
+        playTone(523.25, 0, 0.14, 0.05);
+        playTone(659.25, 0.09, 0.16, 0.05);
+        playTone(783.99, 0.18, 0.24, 0.06);
+      } else if (kind === 'pause') {
+        playTone(440, 0, 0.09, 0.04, 'triangle');
+        playTone(329.63, 0.07, 0.12, 0.04, 'triangle');
+      } else if (kind === 'error') {
+        playTone(220, 0, 0.14, 0.05, 'sawtooth');
+        playTone(185, 0.11, 0.18, 0.05, 'sawtooth');
+      } else {
+        playTone(392, 0, 0.12, 0.04);
+        playTone(587.33, 0.1, 0.18, 0.045);
+      }
+    } catch { /* ignore autoplay restrictions */ }
   }
 
   function triggerTaskBurst(title = 'Task Completed!') {
@@ -687,7 +757,7 @@
     bootS = setupCanvas(document.getElementById('bootCanvas'));
 
     setState('idle');
-    showBoot(false);
+    showBoot(true);
     requestAnimationFrame(tick);
   }
 
@@ -695,6 +765,9 @@
     setState,
     getState: () => state.mode,
     replayBoot: () => showBoot(true),
+    dismissBoot,
+    setBootLocked,
+    playChime,
     triggerTaskBurst,
   };
 

@@ -40,6 +40,19 @@ WORKSPACE_DIR = Path(_get("FRIDAY_WORKSPACE", str(BASE_DIR / "workspace"))).reso
 DATA_DIR = BASE_DIR / "data"
 DB_PATH = DATA_DIR / "friday.db"
 
+# --- Storage backend: sqlite | mongodb ---
+DB_BACKEND = _get("FRIDAY_DB_BACKEND", "sqlite").lower()
+MONGODB_URI = _get("MONGODB_URI", "mongodb://127.0.0.1:27017")
+MONGODB_DB = _get("MONGODB_DB", "openfriday")
+
+# --- Single-user passcode lock (optional; leave empty to disable) ---
+PASSCODE = _get("FRIDAY_PASSCODE", "")
+
+# --- Voice / TTS ---
+TTS_ENGINE = _get("FRIDAY_TTS_ENGINE", "edge").lower()  # edge | browser
+TTS_VOICE = _get("FRIDAY_TTS_VOICE", "en-GB-SoniaNeural")
+TTS_RATE = _get("FRIDAY_TTS_RATE", "+0%")
+
 NTFY_TOPIC = _get("NTFY_TOPIC", "")
 NTFY_SERVER = _get("NTFY_SERVER", "https://ntfy.sh").rstrip("/")
 

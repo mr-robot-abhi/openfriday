@@ -1,7 +1,8 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 import json
 import mimetypes
 import os
+import queue
 import time
 import uuid
 from http import HTTPStatus
@@ -10,8 +11,9 @@ from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 from typing import Any, Dict, Optional
 
-from . import config, db
+from . import auth, config, db, events, voice
 from .agent import run_agent
+from .confirm import confirmations
 from .tools import run_tool, TOOLS_BY_NAME, tool_specs_for_prompt
 from .scheduler_runner import start_scheduler
 
@@ -24,10 +26,21 @@ def _json_response(handler: BaseHTTPRequestHandler, status: int, payload: Any) -
     handler.send_header("Content-Type", "application/json; charset=utf-8")
     handler.send_header("Content-Length", str(len(body)))
     handler.send_header("Access-Control-Allow-Origin", "*")
-    handler.send_header("Access-Control-Allow-Headers", "Content-Type, X-Friday-Key")
+    handler.send_header("Access-Control-Allow-Headers", "Content-Type, X-Friday-Key, X-Friday-Token")
     handler.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
     handler.end_headers()
     handler.wfile.write(body)
+
+
+def _bytes_response(handler: BaseHTTPRequestHandler, status: int, content_type: str, data: bytes) -> None:
+    handler.send_response(status)
+    handler.send_header("Content-Type", content_type)
+    handler.send_header("Content-Length", str(len(data)))
+    handler.send_header("Access-Control-Allow-Origin", "*")
+    handler.send_header("Access-Control-Allow-Headers", "Content-Type, X-Friday-Key, X-Friday-Token")
+    handler.send_header("Cache-Control", "no-store")
+    handler.end_headers()
+    handler.wfile.write(data)
 
 
 def _read_json(handler: BaseHTTPRequestHandler) -> Dict[str, Any]:
@@ -44,13 +57,28 @@ def _read_json(handler: BaseHTTPRequestHandler) -> Dict[str, Any]:
 def _check_auth(handler: BaseHTTPRequestHandler) -> bool:
     if not config.API_KEY:
         return True
-    # allow static UI without key; protect API
     key = handler.headers.get("X-Friday-Key") or ""
     if not key:
-        # also allow query param for simple cases
         qs = parse_qs(urlparse(handler.path).query)
         key = (qs.get("key") or [""])[0]
     return key == config.API_KEY
+
+
+def _extract_unlock_token(handler: BaseHTTPRequestHandler) -> str:
+    tok = handler.headers.get("X-Friday-Token") or ""
+    if not tok:
+        qs = parse_qs(urlparse(handler.path).query)
+        tok = (qs.get("token") or [""])[0]
+    return tok
+
+
+_PUBLIC_AUTH_PATHS = {"/api/auth/status", "/api/auth/unlock", "/api/status"}
+
+
+def _check_unlocked(handler: BaseHTTPRequestHandler, path: str) -> bool:
+    if path in _PUBLIC_AUTH_PATHS:
+        return True
+    return auth.validate_token(_extract_unlock_token(handler))
 
 
 class FridayHandler(BaseHTTPRequestHandler):
@@ -89,7 +117,7 @@ class FridayHandler(BaseHTTPRequestHandler):
     def do_OPTIONS(self) -> None:  # noqa: N802
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Friday-Key")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Friday-Key, X-Friday-Token")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
         self.end_headers()
 
@@ -100,6 +128,8 @@ class FridayHandler(BaseHTTPRequestHandler):
         if path.startswith("/api/"):
             if not _check_auth(self):
                 return _json_response(self, 401, {"error": "Unauthorized. Provide X-Friday-Key."})
+            if not _check_unlocked(self, path):
+                return _json_response(self, 423, {"error": "HUD is locked. Please unlock with your passcode."})
             return self._handle_api_get(path, parse_qs(parsed.query))
 
         # static
@@ -116,6 +146,8 @@ class FridayHandler(BaseHTTPRequestHandler):
         if path.startswith("/api/"):
             if not _check_auth(self):
                 return _json_response(self, 401, {"error": "Unauthorized. Provide X-Friday-Key."})
+            if not _check_unlocked(self, path):
+                return _json_response(self, 423, {"error": "HUD is locked. Please unlock with your passcode."})
             return self._handle_api_post(path, _read_json(self))
         self.send_error(404)
 
@@ -125,6 +157,8 @@ class FridayHandler(BaseHTTPRequestHandler):
         if path.startswith("/api/"):
             if not _check_auth(self):
                 return _json_response(self, 401, {"error": "Unauthorized. Provide X-Friday-Key."})
+            if not _check_unlocked(self, path):
+                return _json_response(self, 423, {"error": "HUD is locked. Please unlock with your passcode."})
             return self._handle_api_patch(path, _read_json(self))
         self.send_error(404)
 
@@ -134,12 +168,37 @@ class FridayHandler(BaseHTTPRequestHandler):
         if path.startswith("/api/"):
             if not _check_auth(self):
                 return _json_response(self, 401, {"error": "Unauthorized. Provide X-Friday-Key."})
+            if not _check_unlocked(self, path):
+                return _json_response(self, 423, {"error": "HUD is locked. Please unlock with your passcode."})
             return self._handle_api_delete(path)
         self.send_error(404)
 
     # --- API ---
     def _handle_api_get(self, path: str, qs: Dict[str, Any]) -> None:
+        if path == "/api/auth/status":
+            tok = _extract_unlock_token(self)
+            locked = auth.is_lock_enabled() and not auth.validate_token(tok)
+            return _json_response(self, 200, {
+                "lock_enabled": auth.is_lock_enabled(),
+                "locked": locked,
+                "user": config.USER_NAME,
+                "name": config.ASSISTANT_NAME,
+            })
+        if path == "/api/events":
+            return self._serve_sse()
+        if path == "/api/confirm":
+            return _json_response(self, 200, {"pending": confirmations.list_pending()})
+        if path == "/api/welcome":
+            return _json_response(self, 200, voice.build_welcome_message())
+        if path == "/api/voice/config":
+            return _json_response(self, 200, {
+                **voice.get_voice_config(),
+                "voices": voice.FEMALE_VOICES,
+            })
+        if path == "/api/db/info":
+            return _json_response(self, 200, db.db_info())
         if path == "/api/status":
+            dbi = db.db_info()
             return _json_response(self, 200, {
                 "name": config.ASSISTANT_NAME,
                 "user": config.USER_NAME,
@@ -149,7 +208,11 @@ class FridayHandler(BaseHTTPRequestHandler):
                 "time": time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime()),
                 "ntfy_configured": bool(config.NTFY_TOPIC),
                 "shell_enabled": config.ALLOW_SHELL,
-                "version": "0.1.0",
+                "db_backend": dbi.get("backend"),
+                "db_connected": dbi.get("connected"),
+                "lock_enabled": auth.is_lock_enabled(),
+                "tts": voice.get_voice_config(),
+                "version": "0.2.0",
             })
         if path == "/api/messages":
             session_id = (qs.get("session_id") or ["main"])[0]
@@ -168,11 +231,86 @@ class FridayHandler(BaseHTTPRequestHandler):
         if path == "/api/tools":
             tools = []
             for name, t in TOOLS_BY_NAME.items():
-                tools.append({"name": name, "description": t.description, "parameters": t.parameters})
+                tools.append({"name": name, "description": t.description, "parameters": t.parameters, "risk": t.risk})
             return _json_response(self, 200, {"tools": tools})
         return _json_response(self, 404, {"error": "Not found"})
 
+    def _serve_sse(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "keep-alive")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+        q = events.bus.subscribe()
+        try:
+            hello = json.dumps({"type": "connected", "data": {"name": config.ASSISTANT_NAME, "pending_confirms": confirmations.list_pending()}, "ts": time.time()})
+            self.wfile.write(f"data: {hello}\n\n".encode("utf-8"))
+            self.wfile.flush()
+            while True:
+                try:
+                    evt = q.get(timeout=15)
+                    line = f"data: {json.dumps(evt)}\n\n".encode("utf-8")
+                    self.wfile.write(line)
+                    self.wfile.flush()
+                except queue.Empty:
+                    self.wfile.write(b": keepalive\n\n")
+                    self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            pass
+        finally:
+            events.bus.unsubscribe(q)
+
     def _handle_api_post(self, path: str, body: Dict[str, Any]) -> None:
+        if path == "/api/auth/unlock":
+            passcode = str(body.get("passcode") or "")
+            source = "voice" if body.get("source") == "voice" else "text"
+            ok, tok = auth.attempt_unlock(passcode, source=source)
+            if not ok:
+                return _json_response(self, 403, {"ok": False, "error": "Invalid passcode. Please try again."})
+            return _json_response(self, 200, {"ok": True, "token": tok, "welcome": voice.build_welcome_message()})
+        if path == "/api/auth/lock":
+            auth.revoke_token(_extract_unlock_token(self))
+            return _json_response(self, 200, {"ok": True})
+        if path == "/api/auth/passcode":
+            current = str(body.get("current_passcode") or "")
+            new_code = str(body.get("new_passcode") or "").strip()
+            if not new_code or len(new_code) < 2:
+                return _json_response(self, 400, {"error": "New passcode must be at least 2 characters."})
+            if auth.is_lock_enabled() and not auth.verify_passcode(current, source="text"):
+                return _json_response(self, 403, {"error": "Current passcode is incorrect."})
+            auth.set_passcode(new_code)
+            return _json_response(self, 200, {"ok": True, "message": "Passcode updated."})
+        if path == "/api/voice/config":
+            cfg = voice.set_voice_config(
+                engine=body.get("engine"),
+                voice=body.get("voice"),
+                rate=body.get("rate"),
+            )
+            return _json_response(self, 200, {**cfg, "voices": voice.FEMALE_VOICES})
+        if path == "/api/voice/speak":
+            text = str(body.get("text") or "").strip()
+            if not text:
+                return _json_response(self, 400, {"error": "text is required"})
+            try:
+                audio = voice.synthesize_mp3(text, voice=body.get("voice"), rate=body.get("rate"))
+                return _bytes_response(self, 200, "audio/mpeg", audio)
+            except Exception as e:
+                return _json_response(self, 502, {"error": f"TTS failed: {e}"})
+        if path == "/api/sessions":
+            sid = (body.get("session_id") or f"main-{uuid.uuid4().hex[:6]}").strip()
+            title = (body.get("title") or "New Session").strip()
+            sess = db.ensure_session(sid, title=title)
+            return _json_response(self, 201, {"session": sess})
+        if path.startswith("/api/confirm/"):
+            cid = path.split("/api/confirm/", 1)[1].strip("/")
+            if "approved" not in body:
+                return _json_response(self, 400, {"error": "approved (boolean) is required"})
+            res = confirmations.resolve(cid, bool(body["approved"]), str(body.get("reason") or ""))
+            if not res:
+                return _json_response(self, 404, {"error": "Confirmation request not found or expired"})
+            return _json_response(self, 200, {"ok": True, "confirmation": res})
         if path == "/api/chat":
             text = (body.get("message") or "").strip()
             session_id = (body.get("session_id") or "main").strip() or "main"
@@ -196,7 +334,7 @@ class FridayHandler(BaseHTTPRequestHandler):
             from .scheduler import compute_next_run
             nr = compute_next_run(trigger, schedule, None)
             if nr is None:
-                return _json_response(self, 400, {"error": "Invalid schedule. interval=seconds, once='YYYY-MM-DD HH:MM'"})
+                return _json_response(self, 400, {"error": "Invalid schedule. interval=seconds, once='YYYY-MM-DD HH:MM', cron='0 9 * * 1-5'"})
             auto = db.create_automation(name=name, trigger=trigger, schedule=schedule, action="prompt", action_payload={"prompt": prompt}, description=prompt, enabled=bool(body.get("enabled", True)), next_run_at=nr)
             return _json_response(self, 201, {"automation": auto})
         if path == "/api/notify":
@@ -217,6 +355,16 @@ class FridayHandler(BaseHTTPRequestHandler):
 
     def _handle_api_patch(self, path: str, body: Dict[str, Any]) -> None:
         parts = path.strip("/").split("/")
+        # /api/sessions/<id>
+        if len(parts) == 3 and parts[0] == "api" and parts[1] == "sessions":
+            sid = parts[2]
+            title = str(body.get("title") or "").strip()
+            if not title:
+                return _json_response(self, 400, {"error": "title is required"})
+            sess = db.rename_session(sid, title)
+            if not sess:
+                return _json_response(self, 404, {"error": "not found"})
+            return _json_response(self, 200, {"session": sess})
         # /api/tasks/<id>
         if len(parts) == 3 and parts[0] == "api" and parts[1] == "tasks":
             try:
@@ -263,6 +411,10 @@ class FridayHandler(BaseHTTPRequestHandler):
 
     def _handle_api_delete(self, path: str) -> None:
         parts = path.strip("/").split("/")
+        if len(parts) == 3 and parts[0] == "api" and parts[1] == "sessions":
+            sid = parts[2]
+            ok = db.delete_session(sid)
+            return _json_response(self, 200 if ok else 404, {"ok": ok})
         if len(parts) == 3 and parts[0] == "api" and parts[1] == "automations":
             try:
                 aid = int(parts[2])
@@ -292,15 +444,19 @@ def run() -> None:
     db.log_activity("system", f"{config.ASSISTANT_NAME} starting up")
     start_scheduler()
     server = ThreadingHTTPServer((config.HOST, config.PORT), FridayHandler)
+    dbi = db.db_info()
     print(f"")
     print(f"  {config.ASSISTANT_NAME} is online.")
-    print(f"  Local:   http://127.0.0.1:{config.PORT}")
-    print(f"  Network: http://{config.HOST}:{config.PORT}  (use your PC's LAN IP from your phone/iPad)")
-    print(f"  LLM:     {config.LLM_PROVIDER} ({_model_name()})")
+    print(f"  Local:     http://127.0.0.1:{config.PORT}")
+    print(f"  Network:   http://{config.HOST}:{config.PORT}  (use your PC's LAN IP from your phone/iPad)")
+    print(f"  LLM:       {config.LLM_PROVIDER} ({_model_name()})")
+    print(f"  Database:  {dbi.get('backend')} ({dbi.get('database') or dbi.get('path')})")
+    print(f"  Voice:     {voice.get_voice_config().get('voice')} ({voice.get_voice_config().get('engine')})")
+    print(f"  Passcode:  {'ENABLED (voice + text unlock)' if auth.is_lock_enabled() else 'disabled (set FRIDAY_PASSCODE in .env)'}")
     if not config.API_KEY:
-        print(f"  Auth:    NONE (set FRIDAY_API_KEY in .env before exposing to network)")
+        print(f"  API Key:   NONE (set FRIDAY_API_KEY in .env before exposing to network)")
     else:
-        print(f"  Auth:    API key required for /api/*")
+        print(f"  API Key:   required for /api/*")
     print(f"  Workspace: {config.WORKSPACE_DIR}")
     print(f"")
     try:

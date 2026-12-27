@@ -1,8 +1,8 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 import threading
 import time
 from typing import Optional
-from . import db
+from . import db, events
 from .scheduler import compute_next_run
 from .agent import run_agent_prompt_only
 from .tools import run_tool
@@ -52,6 +52,7 @@ class AutomationRunner:
         aid = a["id"]
         name = a.get("name", f"automation-{aid}")
         db.log_activity("automation", f"Running automation: {name}", {"automation_id": aid})
+        events.publish("automation_event", {"phase": "start", "id": aid, "name": name})
         result_text = ""
         try:
             if a.get("action") == "prompt":
@@ -88,6 +89,7 @@ class AutomationRunner:
             updates["next_run_at"] = nr
         db.update_automation(aid, **updates)
         db.log_activity("automation", f"Automation finished: {name}", {"automation_id": aid, "result_preview": (result_text or "")[:300]})
+        events.publish("automation_event", {"phase": "done", "id": aid, "name": name, "preview": (result_text or "")[:240]})
 
 _runner: Optional[AutomationRunner] = None
 

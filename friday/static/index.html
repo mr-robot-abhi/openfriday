@@ -39,7 +39,18 @@
       <canvas id="bootCanvas" class="boot-canvas" aria-hidden="true"></canvas>
       <div class="boot-footer">
         <div class="boot-bar"><div class="boot-bar-fill" id="bootBarFill"></div></div>
-        <div class="boot-hint">CLICK TO ENTER HUD</div>
+        <div class="boot-hint" id="bootHint">INITIALIZING CORE...</div>
+        <div class="unlock-gate" id="unlockGate" hidden>
+          <div class="unlock-label" id="unlockLabel">AUTHORIZATION REQUIRED — SPEAK OR ENTER PASSCODE</div>
+          <div class="unlock-row">
+            <button type="button" class="icon-btn mic-btn" id="unlockMicBtn" title="Speak passcode to unlock" aria-label="Voice unlock">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 3a2.5 2.5 0 0 0-2.5 2.5v5a2.5 2.5 0 0 0 5 0v-5A2.5 2.5 0 0 0 12 3Z"/><path d="M19 10.5a7 7 0 0 1-14 0"/><path d="M12 17.5V21"/></svg>
+            </button>
+            <input type="password" id="unlockInput" class="input unlock-input" placeholder="Enter passcode or speak code word..." autocomplete="current-password" />
+            <button type="button" class="btn primary" id="unlockSubmitBtn">Unlock</button>
+          </div>
+          <div class="unlock-status" id="unlockStatus"></div>
+        </div>
       </div>
     </div>
   </div>
@@ -60,6 +71,23 @@
     </div>
     <div class="task-burst-title">Task Completed!</div>
     <div class="task-burst-sub" id="taskBurstSub"></div>
+  </div>
+
+  <!-- Confirmation Gate Modal (for confirm/restricted actions) -->
+  <div class="confirm-overlay" id="confirmOverlay" role="dialog" aria-modal="true" aria-labelledby="confirmTitle" hidden>
+    <div class="confirm-card hud-panel">
+      <div class="hud-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <div class="confirm-head">
+        <span class="pulse violet"></span>
+        <span id="confirmTitle">APPROVAL REQUIRED</span>
+      </div>
+      <p class="confirm-summary" id="confirmSummary"></p>
+      <pre class="confirm-args" id="confirmArgs"></pre>
+      <div class="confirm-actions">
+        <button class="btn danger" id="confirmDenyBtn">Deny</button>
+        <button class="btn primary" id="confirmApproveBtn">Approve &amp; Run</button>
+      </div>
+    </div>
   </div>
 
   <div class="app" id="app">
@@ -152,6 +180,9 @@
         <button class="btn ghost small full-btn" id="replayBootBtn" title="Replay boot HUD sequence">
           <span>↻</span> Replay Init HUD
         </button>
+        <button class="btn ghost small full-btn" id="lockHudBtn" title="Lock HUD and require passcode" style="margin-top:6px" hidden>
+          <span>⌧</span> Lock HUD
+        </button>
       </div>
     </aside>
 
@@ -167,6 +198,12 @@
           </div>
         </div>
         <div class="topbar-right">
+          <button class="btn ghost small voice-ctrl-btn" id="voicePauseBtn" title="Pause / Resume Friday's voice (or say 'Friday pause')" hidden>
+            <span id="voicePauseIcon">❚❚</span> <span id="voicePauseLabel">Pause</span>
+          </button>
+          <button class="btn ghost small voice-ctrl-btn" id="voiceStopBtn" title="Stop Friday's voice (or say 'Friday stop')" hidden>
+            ■ Stop
+          </button>
           <div class="pill provider-pill" id="providerPill">
             <span class="pill-dot"></span><span>LLM: ...</span>
           </div>
@@ -226,8 +263,11 @@
             <div class="hud-panel chat-panel">
               <div class="panel-head">
                 <div class="panel-title"><span class="pulse"></span>NEURAL LINK SESSION</div>
-                <div class="panel-actions">
-                  <button class="btn ghost small" id="newSessionBtn" title="Start a new session">+ New Session</button>
+                <div class="panel-actions session-controls">
+                  <select id="sessionSelect" class="select session-select" title="Switch session"></select>
+                  <button class="btn ghost small" id="renameSessionBtn" title="Rename current session">✎</button>
+                  <button class="btn ghost small" id="deleteSessionBtn" title="Delete current session">✕</button>
+                  <button class="btn ghost small" id="newSessionBtn" title="Start a new session">+ New</button>
                 </div>
               </div>
 
@@ -255,8 +295,11 @@
                   </button>
                 </div>
                 <div class="composer-meta">
-                  <label class="toggle small"><input type="checkbox" id="voiceReplyToggle" /> <span>Voice replies</span></label>
-                  <span class="mono-dim" id="micStatus">Mic ready</span>
+                  <div class="composer-toggles">
+                    <label class="toggle small"><input type="checkbox" id="voiceReplyToggle" /> <span>Voice replies</span></label>
+                    <label class="toggle small"><input type="checkbox" id="handsFreeToggle" /> <span>Hands-free</span></label>
+                  </div>
+                  <span class="mono-dim" id="micStatus">Mic ready · say "Friday pause" to pause</span>
                 </div>
               </div>
             </div>
@@ -363,6 +406,7 @@
                 <select id="autoTrigger" class="select">
                   <option value="interval">Every N minutes</option>
                   <option value="once">Once at time</option>
+                  <option value="cron">Cron expression</option>
                 </select>
               </label>
               <label class="field"><span id="autoScheduleLabel">Interval (minutes)</span><input id="autoSchedule" class="input" placeholder="60" /></label>
@@ -440,11 +484,46 @@
               <p class="mono-dim" style="margin-top:12px">Edit values in <code>.env</code> and restart <code>python main.py</code>.</p>
             </div>
             <div class="setting-card">
-              <h3>Voice Interface</h3>
-              <p class="muted">Browser speech recognition &amp; synthesis (local/free in Chrome &amp; Edge). Full PC &amp; app voice control coming next.</p>
-              <label class="toggle"><input type="checkbox" id="voiceReplyToggle2" /> <span>Speak replies out loud</span></label>
-              <label class="field" style="margin-top:12px"><span>Voice Profile</span><select id="voiceSelect" class="select"></select></label>
-              <button class="btn ghost" id="testVoiceBtn" style="margin-top:12px">▶ Test Voice</button>
+              <h3>Database (MongoDB / SQLite)</h3>
+              <div class="kv"><span>Active Backend</span><strong id="sDbBackend">-</strong></div>
+              <div class="kv"><span>Connection</span><strong id="sDbStatus">-</strong></div>
+              <div class="kv"><span>Target</span><strong id="sDbTarget" class="mono">-</strong></div>
+              <div class="kv"><span>Collections</span><strong id="sDbCounts" class="mono">-</strong></div>
+              <p class="mono-dim" style="margin-top:10px" id="sDbHint">Open MongoDB Compass at <code>mongodb://127.0.0.1:27017</code> to inspect live data.</p>
+            </div>
+            <div class="setting-card">
+              <h3>Passcode Security</h3>
+              <p class="muted">Single-user passcode (no username). Works with typed entry or voice unlock on startup.</p>
+              <label class="field" style="margin-top:8px"><span>Current Passcode</span><input id="curPassInput" class="input" type="password" placeholder="Current passcode" /></label>
+              <label class="field" style="margin-top:8px"><span>New Passcode</span><input id="newPassInput" class="input" type="password" placeholder="New passcode" /></label>
+              <div class="form-actions" style="margin-top:10px">
+                <button class="btn primary" id="savePassBtn">Update Passcode</button>
+                <span class="mono-dim" id="passStatus"></span>
+              </div>
+            </div>
+            <div class="setting-card" style="grid-column: 1 / -1">
+              <h3>Voice Interface (British &amp; Neural Female Voices)</h3>
+              <p class="muted">Audition any voice below and pick your favorite for Friday. Uses neural Edge TTS online with automatic browser fallback offline.</p>
+              <div class="voice-controls-row">
+                <label class="toggle"><input type="checkbox" id="voiceReplyToggle2" /> <span>Speak replies out loud</span></label>
+                <label class="field" style="min-width:170px"><span>Engine</span>
+                  <select id="ttsEngineSelect" class="select">
+                    <option value="edge">Neural Edge TTS (Best)</option>
+                    <option value="browser">Browser Built-in (Offline)</option>
+                  </select>
+                </label>
+                <label class="field" style="min-width:140px"><span>Speed</span>
+                  <select id="ttsRateSelect" class="select">
+                    <option value="-10%">Calm (-10%)</option>
+                    <option value="+0%">Natural (0%)</option>
+                    <option value="+10%">Brisk (+10%)</option>
+                    <option value="+20%">Fast (+20%)</option>
+                  </select>
+                </label>
+                <button class="btn ghost" id="testVoiceBtn">▶ Test Current Voice</button>
+              </div>
+              <div class="voice-grid" id="neuralVoiceGrid"></div>
+              <label class="field" style="margin-top:12px"><span>Browser Fallback Voice (offline only)</span><select id="voiceSelect" class="select"></select></label>
             </div>
             <div class="setting-card">
               <h3>Visual HUD &amp; Mobile</h3>

@@ -117,8 +117,8 @@ Friday is a **personal assistant** that:
 If you already have this folder, skip to 4.2.
 
 ```bash
-git clone https://github.com/<your-username>/friday.git
-cd friday
+git clone https://github.com/mr-robot-abhi/openfriday.git
+cd openfriday
 ```
 
 Or download the ZIP from GitHub and extract it.

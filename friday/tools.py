@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 import json
 import os
 import re
@@ -21,6 +21,11 @@ class Tool:
     name: str = ""
     description: str = ""
     parameters: Dict[str, Any] = {}
+    # Risk tier: 'safe' (runs immediately) | 'confirm' (HUD approval required) | 'restricted' (env opt-in + confirm)
+    risk: str = "safe"
+
+    def confirm_summary(self, args: Dict[str, Any]) -> str:
+        return f"Allow Friday to run `{self.name}` with {json.dumps(args)}?"
 
     def run(self, args: Dict[str, Any]) -> ToolResult:
         raise NotImplementedError
@@ -35,11 +40,12 @@ def _safe_path(rel: str) -> Path:
 
 class TimeTool(Tool):
     name = "get_time"
-    description = "Get the current local date and time."
+    description = "Get the current local date, day of week, and time."
     parameters = {"type": "object", "properties": {}, "additionalProperties": False}
     def run(self, args: Dict[str, Any]) -> ToolResult:
         now = time.localtime()
-        return ToolResult(True, time.strftime("%Y-%m-%d %H:%M:%S %Z", now), {"iso": time.strftime("%Y-%m-%dT%H:%M:%S")})
+        formatted = time.strftime("%A, %B %d, %Y — %I:%M %p %Z", now)
+        return ToolResult(True, formatted, {"iso": time.strftime("%Y-%m-%dT%H:%M:%S", now), "date": time.strftime("%Y-%m-%d", now), "weekday": time.strftime("%A", now)})
 
 class ListTasksTool(Tool):
     name = "list_tasks"
@@ -178,6 +184,9 @@ class ShellTool(Tool):
     name = "run_shell"
     description = "Run a shell command on the host machine. DISABLED by default for safety. Enable with FRIDAY_ALLOW_SHELL=true."
     parameters = {"type":"object","properties":{"command":{"type":"string"}},"required":["command"],"additionalProperties":False}
+    risk = "restricted"
+    def confirm_summary(self, args: Dict[str, Any]) -> str:
+        return f"Run shell command on your PC: `{args.get('command', '')}`?"
     def run(self, args: Dict[str, Any]) -> ToolResult:
         if not config.ALLOW_SHELL:
             return ToolResult(False, "Shell tool is disabled. Set FRIDAY_ALLOW_SHELL=true in .env to enable it (use with caution).")
@@ -208,10 +217,10 @@ class ListAutomationsTool(Tool):
 
 class CreateAutomationTool(Tool):
     name = "create_automation"
-    description = "Create an automation. Args: name, trigger ('interval'|'once'), schedule (seconds for interval, or ISO local datetime 'YYYY-MM-DD HH:MM' for once), prompt (what Friday should do when it runs)."
+    description = "Create an automation. Args: name, trigger ('interval'|'once'|'cron'), schedule (seconds for interval, 'YYYY-MM-DD HH:MM' for once, or 5-field cron e.g. '0 9 * * 1-5'), prompt (what Friday should do when it runs)."
     parameters = {"type":"object","properties":{
         "name":{"type":"string"},
-        "trigger":{"type":"string","enum":["interval","once"]},
+        "trigger":{"type":"string","enum":["interval","once","cron"]},
         "schedule":{"type":"string"},
         "prompt":{"type":"string"}
     },"required":["name","trigger","schedule","prompt"],"additionalProperties":False}
@@ -223,7 +232,7 @@ class CreateAutomationTool(Tool):
         prompt = args["prompt"].strip()
         next_run = compute_next_run(trigger, schedule, None)
         if next_run is None:
-            return ToolResult(False, "Could not compute next run. For interval use seconds (e.g. 3600). For once use 'YYYY-MM-DD HH:MM'.")
+            return ToolResult(False, "Could not compute next run. For interval use seconds (e.g. 3600). For once use 'YYYY-MM-DD HH:MM'. For cron use 5 fields (e.g. '0 9 * * 1-5').")
         auto = db.create_automation(name=name, trigger=trigger, schedule=schedule, action="prompt", action_payload={"prompt": prompt}, description=prompt, enabled=True, next_run_at=next_run)
         when = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(next_run))
         return ToolResult(True, f"Automation #{auto['id']} '{name}' created. Next run: {when}.", auto)
@@ -245,6 +254,23 @@ def tool_specs_for_prompt() -> str:
     for t in ALL_TOOLS:
         lines.append(f"- {t.name}: {t.description} | params: {json.dumps(t.parameters)}")
     return "\n".join(lines)
+
+
+def tool_schemas() -> List[Dict[str, Any]]:
+    """Structured tool schemas for native provider function/tool calling."""
+    schemas: List[Dict[str, Any]] = []
+    for t in ALL_TOOLS:
+        # Don't advertise disabled shell tool to small models so they don't hallucinate calling it.
+        if t.name == "run_shell" and not config.ALLOW_SHELL:
+            continue
+        schemas.append(
+            {
+                "name": t.name,
+                "description": t.description,
+                "parameters": t.parameters,
+            }
+        )
+    return schemas
 
 
 def run_tool(name: str, args: Dict[str, Any]) -> ToolResult:
