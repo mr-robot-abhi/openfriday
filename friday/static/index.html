@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#02050d" />
+  <title>FRIDAY — Holographic Personal AI</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Orbitron:wght@500;600;700;800&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body data-hud-state="idle">
+  <!-- Ambient Background Layers -->
+  <div class="bg-nebula"></div>
+  <div class="bg-grid"></div>
+  <div class="bg-scanlines"></div>
+  <canvas id="ambientCanvas" class="ambient-canvas" aria-hidden="true"></canvas>
+
+  <!-- Cinematic Boot / Initializing Overlay (Image 1 inspired) -->
+  <div class="boot-overlay" id="bootOverlay" role="status" aria-live="polite" title="Click to skip">
+    <div class="boot-frame">
+      <div class="boot-corner tl"></div>
+      <div class="boot-corner tr"></div>
+      <div class="boot-corner bl"></div>
+      <div class="boot-corner br"></div>
+      <div class="boot-header">
+        <div>
+          <div class="boot-title">FRIDAY</div>
+          <div class="boot-sub" id="bootStatusText">INITIALIZING...</div>
+        </div>
+        <div class="boot-eq" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+        </div>
+      </div>
+      <div class="boot-dots" aria-hidden="true">
+        <span></span><span></span><span></span><span></span>
+      </div>
+      <canvas id="bootCanvas" class="boot-canvas" aria-hidden="true"></canvas>
+      <div class="boot-footer">
+        <div class="boot-bar"><div class="boot-bar-fill" id="bootBarFill"></div></div>
+        <div class="boot-hint">CLICK TO ENTER HUD</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Task Completed Holographic Burst (Image 2 inspired) -->
+  <div class="task-burst" id="taskBurst" aria-hidden="true">
+    <div class="task-burst-ring">
+      <svg viewBox="0 0 80 80" width="66" height="66" fill="none">
+        <circle cx="40" cy="40" r="34" stroke="url(#burstGrad)" stroke-width="3.5" />
+        <path d="M24 41l11 11 21-23" stroke="#e6fcff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" />
+        <defs>
+          <linearGradient id="burstGrad" x1="0" y1="0" x2="80" y2="80">
+            <stop offset="0%" stop-color="#00e5ff" />
+            <stop offset="100%" stop-color="#a855f7" />
+          </linearGradient>
+        </defs>
+      </svg>
+    </div>
+    <div class="task-burst-title">Task Completed!</div>
+    <div class="task-burst-sub" id="taskBurstSub"></div>
+  </div>
+
+  <div class="app" id="app">
+    <!-- SIDEBAR -->
+    <aside class="sidebar hud-panel" id="sidebar">
+      <div class="hud-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+
+      <div class="brand">
+        <div class="brand-avatar">
+          <img src="/assets/friday-avatar-icon.jpg" alt="Friday" onerror="this.style.display='none'; this.parentElement.classList.add('fallback');" />
+          <svg class="brand-fallback-svg" viewBox="0 0 64 64" width="38" height="38" fill="none">
+            <defs>
+              <linearGradient id="bg1" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#00e5ff"/>
+                <stop offset="100%" stop-color="#a855f7"/>
+              </linearGradient>
+            </defs>
+            <circle cx="32" cy="32" r="24" stroke="url(#bg1)" stroke-width="2.2"/>
+            <polygon points="32,18 44,40 20,40" stroke="#00e5ff" stroke-width="2" fill="rgba(0,229,255,0.2)"/>
+            <circle cx="32" cy="32" r="4" fill="#fff"/>
+          </svg>
+          <span class="avatar-ring"></span>
+        </div>
+        <div class="brand-text">
+          <div class="brand-name">FRIDAY</div>
+          <div class="brand-sub">NEURAL OPS CORE</div>
+        </div>
+      </div>
+
+      <nav class="nav" aria-label="Primary navigation">
+        <button class="nav-item active" data-view="chat">
+          <span class="nav-hex">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M9.5 20v-6h5v6"/></svg>
+          </span>
+          <span class="nav-label">Command</span>
+          <span class="nav-glow-bar"></span>
+        </button>
+
+        <button class="nav-item" data-view="tasks">
+          <span class="nav-hex">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7.5 12 2.5 2.5 6-6"/></svg>
+          </span>
+          <span class="nav-label">Tasks</span>
+          <span class="nav-badge" id="navTaskBadge">0</span>
+          <span class="nav-glow-bar"></span>
+        </button>
+
+        <button class="nav-item" data-view="automations">
+          <span class="nav-hex">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
+          </span>
+          <span class="nav-label">Automations</span>
+          <span class="nav-badge violet" id="navAutoBadge">0</span>
+          <span class="nav-glow-bar"></span>
+        </button>
+
+        <button class="nav-item" data-view="files">
+          <span class="nav-hex">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+          </span>
+          <span class="nav-label">Files</span>
+          <span class="nav-glow-bar"></span>
+        </button>
+
+        <button class="nav-item" data-view="activity">
+          <span class="nav-hex">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
+          </span>
+          <span class="nav-label">Activity</span>
+          <span class="nav-glow-bar"></span>
+        </button>
+
+        <button class="nav-item" data-view="settings">
+          <span class="nav-hex">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c0 .66.38 1.26.98 1.53.17.07.35.11.53.11H21a2 2 0 1 1 0 4h-.09c-.66 0-1.26.38-1.51 1Z"/></svg>
+          </span>
+          <span class="nav-label">Settings</span>
+          <span class="nav-glow-bar"></span>
+        </button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="status-card">
+          <div class="status-row">
+            <span class="dot" id="statusDot"></span>
+            <span id="statusText">Linking Core...</span>
+          </div>
+          <div class="status-meta" id="statusMeta">local core</div>
+        </div>
+        <button class="btn ghost small full-btn" id="replayBootBtn" title="Replay boot HUD sequence">
+          <span>↻</span> Replay Init HUD
+        </button>
+      </div>
+    </aside>
+
+    <!-- MAIN -->
+    <main class="main">
+      <!-- TOPBAR -->
+      <header class="topbar hud-panel">
+        <div class="topbar-left">
+          <button class="mobile-menu" id="mobileMenu" aria-label="Menu">☰</button>
+          <div>
+            <div class="page-title" id="pageTitle">COMMAND HUD</div>
+            <div class="page-sub" id="pageSub">Always Here. Always On.</div>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <div class="pill provider-pill" id="providerPill">
+            <span class="pill-dot"></span><span>LLM: ...</span>
+          </div>
+          <div class="clock" id="clock">--:--</div>
+        </div>
+      </header>
+
+      <!-- COMMAND / CHAT VIEW -->
+      <section class="view active" id="view-chat">
+        <div class="command-grid">
+          <!-- Center Column -->
+          <div class="command-center">
+            <!-- Holographic Hero Banner (Images 2 & 3 inspired) -->
+            <div class="hero-stage hud-panel">
+              <div class="hud-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+              <div class="hero-horizon" aria-hidden="true"></div>
+
+              <div class="hero-avatar-wrap" aria-hidden="true">
+                <div class="hero-emitter"></div>
+                <img class="hero-avatar-img" src="/assets/friday-avatar.jpg" alt="Friday Hologram" onerror="this.style.display='none';" />
+              </div>
+
+              <div class="hero-copy">
+                <div class="hero-tag">THINK · PLAN · ACT</div>
+                <h1 class="hero-greeting" id="heroGreeting">Hello Boss!</h1>
+                <p class="hero-desc">How can I help you today? Tell me what you need — I can act, not just chat.</p>
+
+                <!-- Clickable Live State Modes (Image 3's 4 state cores) -->
+                <div class="state-switcher" role="group" aria-label="HUD Core Mode">
+                  <button class="state-chip active" data-hud-mode="idle" title="Arc Reactor Standby">
+                    <span class="sc-dot cyan"></span>IDLE
+                  </button>
+                  <button class="state-chip" data-hud-mode="listening" title="Voice Capture Mode">
+                    <span class="sc-dot blue"></span>LISTENING
+                  </button>
+                  <button class="state-chip" data-hud-mode="thinking" title="Neural Brain Mode">
+                    <span class="sc-dot violet"></span>THINKING
+                  </button>
+                  <button class="state-chip" data-hud-mode="speaking" title="Vocal Output Mode">
+                    <span class="sc-dot magenta"></span>SPEAKING
+                  </button>
+                </div>
+              </div>
+
+              <div class="hero-core-wrap">
+                <canvas id="coreCanvas" class="core-canvas" aria-hidden="true"></canvas>
+                <div class="core-label" id="coreStateLabel">CORE STANDBY</div>
+              </div>
+
+              <!-- Full-Width Neon Waveform Ribbon -->
+              <div class="hero-wave-wrap" aria-hidden="true">
+                <canvas id="waveCanvas" class="wave-canvas"></canvas>
+              </div>
+            </div>
+
+            <!-- Live Chat Stream + Composer -->
+            <div class="hud-panel chat-panel">
+              <div class="panel-head">
+                <div class="panel-title"><span class="pulse"></span>NEURAL LINK SESSION</div>
+                <div class="panel-actions">
+                  <button class="btn ghost small" id="newSessionBtn" title="Start a new session">+ New Session</button>
+                </div>
+              </div>
+
+              <div class="messages" id="messages" aria-live="polite">
+                <div class="msg msg-assistant">
+                  <div class="msg-avatar">
+                    <img src="/assets/friday-avatar-icon.jpg" alt="F" onerror="this.remove();" />
+                    <span>F</span>
+                  </div>
+                  <div class="msg-bubble">
+                    <div class="msg-name">Friday</div>
+                    <div class="msg-text">Systems online. Holographic interface initialized. I can manage tasks, take notes, schedule automations, inspect workspace files, and fetch info. What's the mission?</div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="composer">
+                <div class="composer-inner">
+                  <button class="icon-btn mic-btn" id="micBtn" title="Voice input (browser speech recognition)" aria-label="Voice input">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 3a2.5 2.5 0 0 0-2.5 2.5v5a2.5 2.5 0 0 0 5 0v-5A2.5 2.5 0 0 0 12 3Z"/><path d="M19 10.5a7 7 0 0 1-14 0"/><path d="M12 17.5V21"/></svg>
+                  </button>
+                  <textarea id="promptInput" rows="1" placeholder="Ask Friday anything... (Enter to send, Shift+Enter for new line)"></textarea>
+                  <button class="send-btn" id="sendBtn" aria-label="Send">
+                    <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+                  </button>
+                </div>
+                <div class="composer-meta">
+                  <label class="toggle small"><input type="checkbox" id="voiceReplyToggle" /> <span>Voice replies</span></label>
+                  <span class="mono-dim" id="micStatus">Mic ready</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Telemetry Rail (Image 3 inspired) -->
+          <aside class="telemetry-rail">
+            <!-- Segmented Circular Gauge -->
+            <div class="hud-panel tele-card gauge-card">
+              <div class="tele-head"><span>TASK SYNC</span><span class="tele-tag" id="gaugeSubTag">STANDBY</span></div>
+              <div class="gauge-wrap">
+                <svg class="gauge-svg" viewBox="0 0 140 140" width="144" height="144" aria-hidden="true">
+                  <defs>
+                    <linearGradient id="gaugeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stop-color="#00e5ff" />
+                      <stop offset="55%" stop-color="#3b82f6" />
+                      <stop offset="100%" stop-color="#a855f7" />
+                    </linearGradient>
+                  </defs>
+                  <circle class="gauge-track" cx="70" cy="70" r="54" fill="none" stroke-width="11" stroke-dasharray="22 6" />
+                  <circle class="gauge-fill" id="gaugeArc" cx="70" cy="70" r="54" fill="none" stroke="url(#gaugeGrad)" stroke-width="11" stroke-dasharray="339.29" stroke-dashoffset="339.29" stroke-linecap="butt" />
+                </svg>
+                <div class="gauge-center">
+                  <div class="gauge-val" id="gaugeVal">0%</div>
+                  <div class="gauge-lbl" id="gaugeLbl">Complete</div>
+                </div>
+              </div>
+              <div class="gauge-stats">
+                <div><span class="gs-num cyan" id="statOpenTasks">0</span><span class="gs-lbl">Open</span></div>
+                <div><span class="gs-num violet" id="statDoneTasks">0</span><span class="gs-lbl">Done</span></div>
+                <div><span class="gs-num blue" id="statActiveAutos">0</span><span class="gs-lbl">Autos</span></div>
+              </div>
+            </div>
+
+            <!-- System Status Indicators -->
+            <div class="hud-panel tele-card">
+              <div class="tele-head"><span>SYSTEM STATUS</span><span class="tele-tag online">LIVE</span></div>
+              <div class="sys-list">
+                <div class="sys-row"><span class="led green" id="ledSystem"></span><span>System Online</span><strong id="sysStateText">OK</strong></div>
+                <div class="sys-row"><span class="led cyan" id="ledVoice"></span><span>Voice Ready</span><strong id="sysVoiceText">—</strong></div>
+                <div class="sys-row"><span class="led violet" id="ledLlm"></span><span>Brain Linked</span><strong id="sysLlmText">—</strong></div>
+                <div class="sys-row"><span class="led blue" id="ledNtfy"></span><span>Mobile Push</span><strong id="sysNtfyText">OFF</strong></div>
+              </div>
+            </div>
+
+            <!-- 3D Wireframe Holographic Globe -->
+            <div class="hud-panel tele-card globe-card">
+              <div class="tele-head"><span>LOCAL UPLINK</span><span class="tele-tag mono" id="globeTag">127.0.0.1</span></div>
+              <canvas id="globeCanvas" class="globe-canvas" aria-hidden="true"></canvas>
+              <div class="globe-foot">
+                <span class="mono-dim" id="globeModel">model: —</span>
+                <span class="mono-dim">SANDBOXED</span>
+              </div>
+            </div>
+
+            <!-- Quick Actions -->
+            <div class="hud-panel tele-card">
+              <div class="tele-head"><span>QUICK PROTOCOLS</span></div>
+              <div class="quick-actions">
+                <button class="quick-btn" data-prompt="Summarize my open tasks and suggest what I should focus on next."><span>⚡</span> Prioritize my day</button>
+                <button class="quick-btn" data-prompt="What tasks are due or still open?"><span>☑</span> Check pending</button>
+                <button class="quick-btn" data-prompt="Take a note: "><span>◈</span> Quick note</button>
+                <button class="quick-btn" data-prompt="Check the current time and confirm you're running locally."><span>◎</span> System check</button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- TASKS VIEW -->
+      <section class="view" id="view-tasks">
+        <div class="hud-panel section-panel">
+          <div class="hud-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+          <div class="panel-head">
+            <div class="panel-title"><span class="pulse"></span>MISSION TASKS</div>
+            <div class="panel-actions">
+              <select id="taskFilter" class="select">
+                <option value="">All Tasks</option>
+                <option value="open" selected>Open</option>
+                <option value="done">Completed</option>
+              </select>
+            </div>
+          </div>
+          <div class="task-add">
+            <input type="text" id="taskTitleInput" class="input" placeholder="Initialize a new task..." />
+            <button class="btn primary" id="addTaskBtn">+ Add Task</button>
+          </div>
+          <div class="task-list" id="taskList"></div>
+        </div>
+      </section>
+
+      <!-- AUTOMATIONS VIEW -->
+      <section class="view" id="view-automations">
+        <div class="hud-panel section-panel">
+          <div class="hud-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+          <div class="panel-head">
+            <div class="panel-title"><span class="pulse violet"></span>AUTOMATED PROTOCOLS</div>
+            <div class="panel-actions"><span class="mono-dim">Active while core runs</span></div>
+          </div>
+          <div class="auto-form">
+            <div class="form-grid">
+              <label class="field"><span>Protocol Name</span><input id="autoName" class="input" placeholder="Morning briefing" /></label>
+              <label class="field"><span>Trigger</span>
+                <select id="autoTrigger" class="select">
+                  <option value="interval">Every N minutes</option>
+                  <option value="once">Once at time</option>
+                </select>
+              </label>
+              <label class="field"><span id="autoScheduleLabel">Interval (minutes)</span><input id="autoSchedule" class="input" placeholder="60" /></label>
+            </div>
+            <label class="field"><span>Directive</span>
+              <textarea id="autoPrompt" class="input" rows="3" placeholder="Summarize my open tasks and send me a short priority plan."></textarea>
+            </label>
+            <div class="form-actions">
+              <button class="btn primary" id="createAutoBtn">Deploy Protocol</button>
+              <span class="mono-dim">Tip: set NTFY_TOPIC in .env to push results to your phone.</span>
+            </div>
+          </div>
+          <div class="auto-list" id="autoList"></div>
+        </div>
+      </section>
+
+      <!-- FILES VIEW (NEW - uses existing /api/command list_files / read_file) -->
+      <section class="view" id="view-files">
+        <div class="files-layout">
+          <div class="hud-panel section-panel">
+            <div class="hud-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+            <div class="panel-head">
+              <div class="panel-title"><span class="pulse"></span>WORKSPACE FILES</div>
+              <div class="panel-actions"><button class="btn ghost small" id="refreshFilesBtn">↻ Refresh</button></div>
+            </div>
+            <div class="file-list" id="fileList">
+              <div class="empty">Loading workspace...</div>
+            </div>
+          </div>
+          <div class="hud-panel section-panel file-preview-panel">
+            <div class="hud-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+            <div class="panel-head">
+              <div class="panel-title mono" id="previewFileName">Select a file</div>
+            </div>
+            <pre class="file-preview" id="filePreview">Click any file on the left to inspect its contents inside Friday's sandboxed workspace.</pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- ACTIVITY VIEW -->
+      <section class="view" id="view-activity">
+        <div class="hud-panel section-panel">
+          <div class="hud-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+          <div class="panel-head">
+            <div class="panel-title"><span class="pulse"></span>TELEMETRY LOG</div>
+            <div class="panel-actions"><button class="btn ghost small" id="refreshActivityBtn">↻ Refresh</button></div>
+          </div>
+          <div class="activity-list" id="activityList"></div>
+        </div>
+      </section>
+
+      <!-- SETTINGS VIEW -->
+      <section class="view" id="view-settings">
+        <div class="hud-panel section-panel">
+          <div class="hud-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+          <div class="panel-head"><div class="panel-title"><span class="pulse"></span>SYSTEM CONFIGURATION</div></div>
+          <div class="settings-grid">
+            <div class="setting-card">
+              <h3>Neural Uplink Auth</h3>
+              <p class="muted">When opening Friday from your phone/iPad, enter your <code>FRIDAY_API_KEY</code> if configured.</p>
+              <label class="field"><span>API Key (optional)</span><input id="apiKeyInput" class="input" type="password" placeholder="FRIDAY_API_KEY" /></label>
+              <div class="form-actions">
+                <button class="btn primary" id="saveKeyBtn">Save Key</button>
+                <button class="btn ghost" id="clearKeyBtn">Clear</button>
+              </div>
+            </div>
+            <div class="setting-card">
+              <h3>Runtime Diagnostics</h3>
+              <div class="kv"><span>Assistant</span><strong id="sName">-</strong></div>
+              <div class="kv"><span>Operator</span><strong id="sUser">-</strong></div>
+              <div class="kv"><span>LLM Provider</span><strong id="sProvider">-</strong></div>
+              <div class="kv"><span>Model</span><strong id="sModel">-</strong></div>
+              <div class="kv"><span>Workspace</span><strong id="sWorkspace" class="mono">-</strong></div>
+              <div class="kv"><span>Mobile Push (ntfy)</span><strong id="sNtfy">-</strong></div>
+              <p class="mono-dim" style="margin-top:12px">Edit values in <code>.env</code> and restart <code>python main.py</code>.</p>
+            </div>
+            <div class="setting-card">
+              <h3>Voice Interface</h3>
+              <p class="muted">Browser speech recognition &amp; synthesis (local/free in Chrome &amp; Edge). Full PC &amp; app voice control coming next.</p>
+              <label class="toggle"><input type="checkbox" id="voiceReplyToggle2" /> <span>Speak replies out loud</span></label>
+              <label class="field" style="margin-top:12px"><span>Voice Profile</span><select id="voiceSelect" class="select"></select></label>
+              <button class="btn ghost" id="testVoiceBtn" style="margin-top:12px">▶ Test Voice</button>
+            </div>
+            <div class="setting-card">
+              <h3>Visual HUD &amp; Mobile</h3>
+              <p class="muted">Open <code>http://&lt;your-pc-ip&gt;:7749</code> on any device on your Wi-Fi and Add to Home Screen for an app-like HUD.</p>
+              <div class="form-actions" style="margin-top:12px">
+                <button class="btn ghost" id="replayBootBtn2">↻ Replay Init Animation</button>
+                <button class="btn ghost" id="previewBurstBtn">✦ Test Task Burst</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/hud-core.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
